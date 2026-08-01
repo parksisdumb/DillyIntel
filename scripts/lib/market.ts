@@ -57,6 +57,30 @@ function blank(v: string | null | undefined): boolean {
 }
 
 /**
+ * Memoised resolutions, keyed on the full input tuple.
+ *
+ * Bulk sources repeat the same (city, zip) thousands of times — a statewide
+ * registry sweep is tens of thousands of records across a few hundred distinct
+ * places — and without this every record costs a round trip.
+ *
+ * Safe because markets, market_city_overrides, and resolve_market() are static
+ * for the life of a run. If a run ever edits market definitions mid-flight,
+ * call clearMarketResolutionCache().
+ *
+ * Stats are still counted per CALL, not per cache miss, so the metadata
+ * reflects records processed rather than lookups performed.
+ */
+const resolutionCache = new Map<string, string | null>()
+
+export function clearMarketResolutionCache(): void {
+  resolutionCache.clear()
+}
+
+export function marketResolutionCacheSize(): number {
+  return resolutionCache.size
+}
+
+/**
  * One-time check that the caller can actually see the market tables.
  *
  * resolve_market() is a plain STABLE function, so it runs with the caller's
@@ -127,20 +151,32 @@ export async function resolveMarketOrThrow(params: {
     )
   }
 
-  const { data, error } = await client.rpc("resolve_market", {
-    p_county: blank(county) ? null : county,
-    p_city: cityMissing ? null : city,
-    p_postal_code: blank(postalCode) ? null : postalCode,
-    p_state: state,
-  })
+  const cacheKey = [
+    state,
+    blank(county) ? "" : county!.trim().toUpperCase(),
+    cityMissing ? "" : city!.trim().toUpperCase(),
+    blank(postalCode) ? "" : postalCode!.trim().slice(0, 5),
+  ].join("|")
 
-  if (error) {
-    throw new Error(
-      `[${sourceSlug}:${recordId}] resolve_market failed: ${error.message}`,
-    )
+  let market: string | null
+  if (resolutionCache.has(cacheKey)) {
+    market = resolutionCache.get(cacheKey) ?? null
+  } else {
+    const { data, error } = await client.rpc("resolve_market", {
+      p_county: blank(county) ? null : county,
+      p_city: cityMissing ? null : city,
+      p_postal_code: blank(postalCode) ? null : postalCode,
+      p_state: state,
+    })
+
+    if (error) {
+      throw new Error(
+        `[${sourceSlug}:${recordId}] resolve_market failed: ${error.message}`,
+      )
+    }
+    market = (data as string | null) ?? null
+    resolutionCache.set(cacheKey, market)
   }
-
-  const market = (data as string | null) ?? null
 
   if (market === null) {
     stats.unresolved += 1

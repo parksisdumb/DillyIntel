@@ -6,7 +6,8 @@
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
-    "lint": "eslint"
+    "lint": "eslint",
+    "ingest": "tsx --env-file=.env.local scripts/run-ingest.ts"
   },
   "dependencies": {
     "@supabase/ssr": "^0.12.4",
