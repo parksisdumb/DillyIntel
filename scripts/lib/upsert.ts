@@ -140,6 +140,19 @@ export async function upsertAccount(
     if (incomingConf > existingConf) patch.confidence = incomingConf
     else delete patch.confidence
 
+    // primary_source_slug is write-once. Before Phase 3 a higher-confidence
+    // adapter would overwrite it, erasing where the row actually came from —
+    // permit data claimed accounts the registry had created. Contribution is
+    // now recorded additively instead.
+    delete patch.primary_source_slug
+    delete patch.source_record_id
+    const priorSources = Array.isArray(existing.contributing_sources)
+      ? (existing.contributing_sources as string[])
+      : []
+    if (!priorSources.includes(data.primary_source_slug)) {
+      patch.contributing_sources = [...priorSources, data.primary_source_slug]
+    }
+
     // The display name follows only when the row is not verified.
     if (!protect && data.name && existing.name !== data.name) patch.name = data.name
 
@@ -154,7 +167,12 @@ export async function upsertAccount(
 
   const { data: inserted, error } = await supabase
     .from("accounts")
-    .insert({ ...incoming, name: data.name, normalized_name: normalized })
+    .insert({
+      ...incoming,
+      name: data.name,
+      normalized_name: normalized,
+      contributing_sources: [data.primary_source_slug],
+    })
     .select("id")
     .single()
   if (error) throw new Error(`account insert "${data.name}": ${error.message}`)

@@ -24,11 +24,13 @@ const RATE_LIMIT_MS = 200
  * MANAGEMENT" and "PROPERTIES"-adjacent noise, and must classify as a property
  * manager rather than a generic private owner.
  */
-const KEYWORD_GROUPS: Array<{ accountType: string; keywords: string[] }> = [
+const KEYWORD_GROUPS: Array<{ accountType: string; keywords: string[]; maxRecords?: number }> = [
   { accountType: "property_manager", keywords: ["PROPERTY MANAGEMENT", "PROPERTY MGMT", "REALTY MANAGEMENT", "REAL ESTATE MANAGEMENT", "ASSET MANAGEMENT", "BUILDING MANAGEMENT"] },
   { accountType: "multifamily_manager", keywords: ["APARTMENT", "MULTIFAMILY", "MULTI-FAMILY", "RESIDENTIAL MANAGEMENT"] },
   { accountType: "hoa_manager", keywords: ["HOA MANAGEMENT", "COMMUNITY MANAGEMENT", "ASSOCIATION MANAGEMENT", "COMMUNITY ASSOCIATION"] },
-  { accountType: "general_contractor", keywords: ["CONSTRUCTION", "CONTRACTING", "CONTRACTORS", "BUILDERS", "CONSTRUCTORS"] },
+  // Highest-signal group for roofing: raised ceiling so we take essentially all
+  // 12,284 rather than the first third.
+  { accountType: "general_contractor", keywords: ["CONSTRUCTION", "CONTRACTING", "CONTRACTORS", "BUILDERS", "CONSTRUCTORS"], maxRecords: 15000 },
   { accountType: "architect", keywords: ["ARCHITECT", "ARCHITECTURE"] },
   { accountType: "engineer", keywords: ["ENGINEERING", "ENGINEERS"] },
   { accountType: "facility_manager", keywords: ["FACILITIES", "FACILITY MANAGEMENT", "BUILDING SERVICES", "JANITORIAL", "BUILDING MAINTENANCE"] },
@@ -36,17 +38,17 @@ const KEYWORD_GROUPS: Array<{ accountType: string; keywords: string[] }> = [
   { accountType: "hospitality_group", keywords: ["HOTEL", "HOSPITALITY", "LODGING", "RESORT"] },
   { accountType: "restaurant_group", keywords: ["RESTAURANT GROUP", "RESTAURANT MANAGEMENT", "FOOD SERVICE"] },
   { accountType: "developer", keywords: ["DEVELOPMENT", "DEVELOPERS"] },
-  { accountType: "private_owner", keywords: ["PROPERTIES", "REALTY", "REAL ESTATE", "HOLDINGS", "INVESTMENTS", "CAPITAL", "VENTURES"] },
+  // private_owner was REMOVED in Phase 3.
+  //
+  // Its keywords (PROPERTIES, REALTY, HOLDINGS, INVESTMENTS, CAPITAL, VENTURES)
+  // matched ~59k Good Standing entities — 69% of the whole corpus — and
+  // produced 3,944 accounts that were overwhelmingly shell LLCs with a
+  // registered-agent address and no commercial roof behind them. The group cost
+  // more in noise than it returned in prospects. Real property owners are
+  // reached through permits, assessor records, and the manual seed instead.
 ]
 
-/**
- * Per-group fetch ceiling.
- *
- * private_owner alone matches ~59k Good Standing entities statewide because
- * CAPITAL / HOLDINGS / INVESTMENTS catch every shell LLC in Colorado. Most are
- * not commercial-roofing prospects. The cap keeps a run tractable; whatever it
- * drops is counted and written to the run metadata, never silently discarded.
- */
+/** Default per-group fetch ceiling; a group may raise its own via maxRecords. */
 const DEFAULT_MAX_PER_GROUP = Number(process.env.SOS_MAX_PER_GROUP ?? 4000)
 
 /**
@@ -136,8 +138,9 @@ export const coloradoSosAdapter: SourceAdapter = {
     const groupStats: Record<string, { available: number; fetched: number; kept: number; capped: boolean }> = {}
 
     for (const group of KEYWORD_GROUPS) {
+      const groupMax = group.maxRecords ?? maxPerGroup
       const available = await countGroup(group.keywords)
-      const budget = Math.min(available, maxPerGroup)
+      const budget = Math.min(available, groupMax)
       let fetched = 0
       let kept = 0
 
@@ -185,10 +188,10 @@ export const coloradoSosAdapter: SourceAdapter = {
         available,
         fetched,
         kept,
-        capped: available > maxPerGroup,
+        capped: available > groupMax,
       }
-      if (available > maxPerGroup) {
-        ctx.log(`  CAPPED: ${group.accountType} had ${available}, took ${budget} (SOS_MAX_PER_GROUP=${maxPerGroup})`)
+      if (available > groupMax) {
+        ctx.log(`  CAPPED: ${group.accountType} had ${available}, took ${budget} (cap ${groupMax})`)
       }
     }
 
@@ -268,6 +271,9 @@ export const coloradoSosAdapter: SourceAdapter = {
           region_slug: "colorado_front_range",
           ...registryFields,
           primary_source_slug: SOURCE_SLUG,
+          // Set here too: this bulk path bypasses upsertAccount, so it has to
+          // maintain attribution itself or these rows land with none.
+          contributing_sources: [SOURCE_SLUG],
           source_record_id: r.entityid ?? null,
           confidence: 0.6,
           is_verified: false,
