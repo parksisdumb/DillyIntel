@@ -60,6 +60,51 @@ const PERMIT_CONFIGS: Record<string, PermitConfig> = {
   },
 }
 
+export type PermitWorkType =
+  | "roofing"
+  | "envelope"
+  | "new_construction"
+  | "tenant_improvement"
+  | "repair_replace"
+  | "addition"
+  | "mechanical"
+  | "other"
+
+/**
+ * Classify a permit's work type.
+ *
+ * IMPORTANT: 'roofing' and 'envelope' are unreachable from Denver's data and
+ * are kept only so a source that DOES carry work descriptions can slot in
+ * without a schema change. Denver publishes no description field at all — its
+ * CLASS vocabulary is 15 coarse values (verified 2026-08-04), none naming a
+ * trade — so the `description` argument is always empty here today.
+ *
+ * Mapping Repair/Replace to 'roofing' was considered and rejected: it covers
+ * roof, facade, structural, and mechanical repair indiscriminately, and a
+ * confident wrong label on the model's #2 ranking factor is worse than an
+ * honest coarse one.
+ */
+export function classifyPermitWorkType(
+  classValue: string | null,
+  description?: string | null,
+): PermitWorkType {
+  const text = `${classValue ?? ""} ${description ?? ""}`.toUpperCase()
+
+  // Only reachable when a source supplies real work text.
+  if (/\b(REROOF|RE-ROOF|ROOF|ROOFING|MEMBRANE|SHINGLE|TPO|EPDM)\b/.test(text)) return "roofing"
+  if (/\b(SIDING|WATERPROOF|FACADE|EXTERIOR|CLADDING|STUCCO)\b/.test(text)) return "envelope"
+  if (/\b(HVAC|MECHANICAL|PLUMBING|ELECTRICAL|BOILER|FURNACE)\b/.test(text)) return "mechanical"
+
+  // Denver's actual CLASS vocabulary.
+  if (text.includes("NEW BUILDING") || text.includes("PHASED CONSTRUCTION") || text.includes("FOUNDATION ONLY")) {
+    return "new_construction"
+  }
+  if (text.includes("ALTERATION") || text.includes("TENANT FINISH")) return "tenant_improvement"
+  if (text.includes("REPAIR") || text.includes("REPLACE")) return "repair_replace"
+  if (text.includes("ADDITION")) return "addition"
+  return "other"
+}
+
 type Feature = {
   attributes: Record<string, unknown>
   geometry?: { x?: number; y?: number }
@@ -146,24 +191,47 @@ export const arcgisPermitsAdapter: SourceAdapter = {
     const signalCutoff = now - SIGNAL_LOOKBACK_MONTHS * 30.44 * 24 * 3600 * 1000
 
     // ---- A) contractor aggregation --------------------------------------
-    type Agg = { name: string; count: number; valuation: number; last: number }
+    type Agg = {
+      name: string
+      count: number
+      count12: number
+      repair: number
+      repair12: number
+      valuation: number
+      last: number
+    }
     const byContractor = new Map<string, Agg>()
+    const workTypeTotals: Record<string, number> = {}
+    const twelveMoCutoff = now - 365 * 24 * 3600 * 1000
 
     for (const feat of features) {
       const a = feat.attributes
       const issued = num(a[f.issued])
       const contractor = str(a[f.contractor])
+      const workType = classifyPermitWorkType(str(a[f.class]))
+      workTypeTotals[workType] = (workTypeTotals[workType] ?? 0) + 1
+
       if (!issued || !contractor) continue
       if (issued < contractorCutoff) continue
 
       const key = normalizeName(contractor)
       if (!key) continue
-      const prev = byContractor.get(key) ?? { name: contractor, count: 0, valuation: 0, last: 0 }
+      const prev =
+        byContractor.get(key) ??
+        { name: contractor, count: 0, count12: 0, repair: 0, repair12: 0, valuation: 0, last: 0 }
       prev.count += 1
       prev.valuation += num(a[f.valuation]) ?? 0
       prev.last = Math.max(prev.last, issued)
+      const recent = issued >= twelveMoCutoff
+      if (recent) prev.count12 += 1
+      if (workType === "repair_replace") {
+        prev.repair += 1
+        if (recent) prev.repair12 += 1
+      }
       byContractor.set(key, prev)
     }
+
+    ctx.log(`work-type distribution: ${JSON.stringify(workTypeTotals)}`)
 
     const qualifying = [...byContractor.entries()].filter(([, v]) => v.count >= CONTRACTOR_MIN_PERMITS)
     ctx.log(
@@ -193,20 +261,25 @@ export const arcgisPermitsAdapter: SourceAdapter = {
           else result.updated += 1
 
           // Derived permit stats, overwritten wholesale each run.
-          // priority_score: permit count is the reliable part; valuation is
-          // reported inconsistently, so it is compressed logarithmically rather
-          // than allowed to dominate.
-          const score =
-            Math.min(agg.count, 100) +
-            (agg.valuation > 0 ? Math.log10(agg.valuation) * 5 : 0)
+          //
+          // permit_frequency_score is deliberately count-driven: a contractor
+          // pulling 40 small permits a year is a recurring buyer, while one
+          // $300M ground-up tower is a single event. Valuation is retained for
+          // reference but no longer sets rank. priority_score is now owned by
+          // recompute_account_scores(), not written here.
+          const freq = Math.min(100, agg.count12 * 6 + agg.repair12 * 4 + agg.count)
 
           const { error } = await ctx.supabase
             .from("accounts")
             .update({
               permit_count: agg.count,
+              total_permit_count: agg.count,
+              permit_count_12mo: agg.count12,
+              repair_permit_count: agg.repair,
+              repair_permit_count_12mo: agg.repair12,
               permit_valuation_total: agg.valuation,
+              permit_frequency_score: freq,
               last_permit_date: new Date(agg.last).toISOString().slice(0, 10),
-              priority_score: Number(score.toFixed(2)),
             })
             .eq("id", account.id)
           if (error) result.errors.push(`permit stats ${key}: ${error.message}`)
@@ -250,6 +323,7 @@ export const arcgisPermitsAdapter: SourceAdapter = {
             metadata: {
               permit_num: permitNum,
               class: cls,
+              work_type: classifyPermitWorkType(cls),
               contractor_name: str(a[f.contractor]),
               parcel_id: str(a[f.parcelId]),
               units: num(a[f.units]),

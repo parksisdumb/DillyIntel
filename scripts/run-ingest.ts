@@ -4,6 +4,8 @@ import type { AdapterResult, SourceAdapter } from "./lib/adapter"
 import { manualSeedAdapter } from "./adapters/manual-seed"
 import { coloradoSosAdapter } from "./adapters/colorado-sos"
 import { arcgisPermitsAdapter } from "./adapters/arcgis-permits"
+import { denverAssessorAdapter } from "./adapters/denver-assessor"
+import { websiteEnrichmentAdapter } from "./adapters/website-enrichment"
 
 /**
  * Ingestion CLI.
@@ -20,6 +22,8 @@ const ADAPTERS: SourceAdapter[] = [
   manualSeedAdapter,
   coloradoSosAdapter,
   arcgisPermitsAdapter,
+  denverAssessorAdapter,
+  websiteEnrichmentAdapter,
 ]
 
 function parseArgs(argv: string[]) {
