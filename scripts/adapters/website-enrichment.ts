@@ -323,18 +323,24 @@ export const websiteEnrichmentAdapter: SourceAdapter = {
       if (linkedin && !acct.linkedin_url) { patch.linkedin_url = linkedin; linkedinFound += 1 }
       if (description && !acct.description) patch.description = description.slice(0, 1000)
 
-      // Highest single claim becomes the working value; the claim rows keep the
-      // full evidence trail. Not marked verified — a website is a marketing
-      // assertion, not a record.
+      // Portfolio figures are deliberately NOT written onto the account.
+      //
+      // The first run proved why: taking the largest claim gave Gensler
+      // 1,250,000,000 sqft from "we touch over 1.25 billion square feet" (a
+      // global design footprint, not managed property), Confluent 37.5M from a
+      // sentence the stripper had truncated mid-number, and Mortenson 8M from
+      // "20+ YEARS OF INVESTING". Picking the maximum actively selects for the
+      // worst extraction, and portfolio size is the heaviest term in the score.
+      //
+      // Claims are kept as research leads with their raw sentence and URL.
+      // Promoting one to the account is a human decision, made through
+      // import-research.ts, which marks it verified.
+      //
+      // year_founded is safe to write: it is a bounded 4-digit value, validated
+      // against 1850-2026, and carries no scoring weight.
       const best = (t: string) =>
         claims.filter((c) => c.claim_type === t).map((c) => c.claim_value ?? 0).sort((a, b) => b - a)[0]
-      const sqft = best("sqft_managed")
-      const props = best("properties_managed")
-      const units = best("units_managed")
       const founded = best("year_founded")
-      if (sqft) patch.sqft_managed = Math.round(sqft)
-      if (props) patch.properties_managed_count = Math.round(props)
-      if (units) patch.units_managed = Math.round(units)
       if (founded) patch.year_founded = Math.round(founded)
 
       if (Object.keys(patch).length) {
