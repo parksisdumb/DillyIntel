@@ -5,6 +5,7 @@ import { manualSeedAdapter } from "./adapters/manual-seed"
 import { coloradoSosAdapter } from "./adapters/colorado-sos"
 import { arcgisPermitsAdapter } from "./adapters/arcgis-permits"
 import { denverAssessorAdapter } from "./adapters/denver-assessor"
+import { countyAssessorAdapter } from "./adapters/county-assessor"
 import { websiteEnrichmentAdapter } from "./adapters/website-enrichment"
 
 /**
@@ -23,6 +24,7 @@ const ADAPTERS: SourceAdapter[] = [
   coloradoSosAdapter,
   arcgisPermitsAdapter,
   denverAssessorAdapter,
+  countyAssessorAdapter,
   websiteEnrichmentAdapter,
 ]
 
