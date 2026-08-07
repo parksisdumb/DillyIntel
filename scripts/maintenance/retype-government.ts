@@ -35,6 +35,7 @@ async function main() {
       .neq("account_type", "government")
       .eq("is_verified", false)
       .gt("properties_managed_count", 0)
+      .order("id")
       .range(from, from + PAGE - 1)
     if (error) throw new Error(`scan: ${error.message}`)
     if (!data?.length) break

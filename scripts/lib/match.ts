@@ -88,6 +88,7 @@ export async function buildMatchIndex(supabase: SupabaseClient): Promise<MatchIn
     const { data, error } = await supabase
       .from("accounts")
       .select("id,name,normalized_name,city,state")
+      .order("id")
       .range(from, from + PAGE - 1)
     if (error) throw new Error(`build match index: ${error.message}`)
     if (!data?.length) break
@@ -125,6 +126,7 @@ export async function buildMatchIndex(supabase: SupabaseClient): Promise<MatchIn
     const { data, error } = await supabase
       .from("account_aliases")
       .select("account_id,normalized_alias")
+      .order("id")
       .range(from, from + PAGE - 1)
     if (error) throw new Error(`build alias index: ${error.message}`)
     if (!data?.length) break

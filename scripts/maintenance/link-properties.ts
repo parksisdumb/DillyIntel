@@ -39,6 +39,7 @@ async function main() {
       .from("properties")
       .select("id,owner_name_raw,city,county,primary_source_slug")
       .not("owner_name_raw", "is", null)
+      .order("id")
       .range(from, from + PAGE - 1)
     if (error) throw new Error(`scan: ${error.message}`)
     if (!data?.length) break

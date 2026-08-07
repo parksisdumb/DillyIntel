@@ -102,6 +102,7 @@ async function loadAccounts(supabase: SupabaseClient): Promise<Account[]> {
           "permit_count,permit_valuation_total,last_permit_date,segments,tags," +
           "markets_present,location_count,primary_source_slug,contributing_sources",
       )
+      .order("id")
       .range(from, from + PAGE - 1)
     if (error) throw new Error(`load accounts: ${error.message}`)
     if (!data?.length) break

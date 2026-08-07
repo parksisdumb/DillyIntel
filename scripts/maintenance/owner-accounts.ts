@@ -69,7 +69,9 @@ async function main() {
   const linked = new Set<string>()
   const PAGE = 1000
   for (let from = 0; ; from += PAGE) {
-    const { data, error } = await supabase.from("account_properties").select("property_id").range(from, from + PAGE - 1)
+    const { data, error } = await supabase.from("account_properties").select("property_id")
+      .order("id")
+      .range(from, from + PAGE - 1)
     if (error) throw new Error(`linked scan: ${error.message}`)
     if (!data?.length) break
     for (const r of data) linked.add(String(r.property_id))
@@ -84,6 +86,7 @@ async function main() {
       .from("properties")
       .select("id,owner_name_raw,owner_mailing_address,building_sqft,city,market_slug,county,primary_source_slug")
       .not("owner_name_raw", "is", null)
+      .order("id")
       .range(from, from + PAGE - 1)
     if (error) throw new Error(`scan: ${error.message}`)
     if (!data?.length) break
@@ -153,8 +156,36 @@ async function main() {
   let linksWritten = 0
   const idByNormalized = new Map<string, string>()
 
+  // Existing normalized names, so a re-run reuses accounts instead of
+  // duplicating them. accounts has no unique constraint on normalized_name, so
+  // a bare insert would silently create a second copy — and the unstable-paging
+  // bug means this job genuinely does need re-running.
+  const existingByNorm = new Map<string, string>()
+  for (let from = 0; ; from += PAGE) {
+    const { data, error } = await supabase
+      .from("accounts").select("id,normalized_name").order("id").range(from, from + PAGE - 1)
+    if (error) throw new Error(`existing scan: ${error.message}`)
+    if (!data?.length) break
+    for (const a of data) existingByNorm.set(String(a.normalized_name), a.id as string)
+    if (data.length < PAGE) break
+  }
+
   const toCreate = [...commercial, ...gov]
   for (const c of toCreate) {
+    const already = existingByNorm.get(c.normalized)
+    if (already) {
+      idByNormalized.set(c.normalized, already)
+      for (let i = 0; i < c.parcels.length; i += 500) {
+        const batch = c.parcels.slice(i, i + 500).map((pid) => ({
+          account_id: already, property_id: pid, relationship: "owns",
+          source_slug: c.sourceSlug, confidence: 0.85,
+        }))
+        const { error: le } = await supabase.from("account_properties")
+          .upsert(batch, { onConflict: "account_id,property_id,relationship" })
+        if (!le) linksWritten += batch.length
+      }
+      continue
+    }
     const isGov = isGovernmentOwner(c.displayName)
     const type = isGov ? "government" : c.parcels.length >= INSTITUTIONAL_AT ? "institutional_owner" : "private_owner"
     const market = topKey(c.markets)

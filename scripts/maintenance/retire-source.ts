@@ -39,6 +39,7 @@ async function main() {
     const { data, error } = await supabase
       .from("properties").select("id,parcel_id")
       .eq("primary_source_slug", slug)
+      .order("id")
       .range(from, from + PAGE - 1)
     if (error) throw new Error(`scan: ${error.message}`)
     if (!data?.length) break
@@ -52,6 +53,7 @@ async function main() {
     const { data, error } = await supabase
       .from("properties").select("parcel_id,primary_source_slug")
       .neq("primary_source_slug", slug)
+      .order("id")
       .range(from, from + PAGE - 1)
     if (error) throw new Error(`scan others: ${error.message}`)
     if (!data?.length) break
