@@ -30,10 +30,27 @@
 /** Entities that hold land or infrastructure rather than commercial buildings. */
 const GOVERNMENT_PATTERNS = [
   /\bCOUNTY\b/, /\bDISTRICT\b/, /\bSTATE OF\b/,
-  /\bDEPARTMENT\b/, /\bDEPT\b/, /\bGOVERNMENT\b/, /^UNITED STATES\b/,
-  /\bAUTHORITY\b/, /\bCOMMISSIONERS\b/, /\bMUNICIPAL\b/, /\bMETRO\b/,
-  /\bU S \b/, /\bPARKS\b/, /\bRECREATION DIST/, /\bWATER\b/, /\bSANITATION\b/,
-  /\bFIRE PROTECTION\b/, /\bHOUSING AUTH/, /\bNATURAL RESOURCES\b/,
+
+  // NARROWED. The bare-word forms caught retailers and REITs:
+  //   DEPARTMENT  -> Kohl's Department Stores (1,046,983 sqft), Macy's
+  //   GOVERNMENT  -> Government Properties Income Trust (904,874 sqft)
+  //   METRO       -> YMCA of Metro Denver (432,827 sqft), Metro Home Builders
+  // U S was dropped entirely: it caught U S Retail Partners (1,320,393 sqft)
+  // and U S West Communications, while UNITED STATES already covers the
+  // federal case.
+  /\bDEPARTMENT OF\b/, /\bDEPT\b/, /\bGOVERNMENT OF\b/, /^UNITED STATES\b/,
+  /\bMETRO DISTRICT\b/, /\bMETROPOLITAN DISTRICT\b/,
+
+  // Narrowing GOVERNMENT to "GOVERNMENT OF" and dropping "U S " left plain
+  // "U S GOVERNMENT" (275 parcels) matching nothing. Named explicitly rather
+  // than reinstating the bare words, which caught Government Properties Income
+  // Trust and U S Retail Partners.
+  /\bU S GOVERNMENT\b/, /\bUS GOVERNMENT\b/, /\bUNITED STATES GOVERNMENT\b/,
+  /\bFEDERAL GOVERNMENT\b/,
+
+  /\bAUTHORITY\b/, /\bCOMMISSIONERS\b/, /\bMUNICIPAL\b/,
+  /\bPARKS\b/, /\bRECREATION DIST/, /\bWATER\b/, /\bSANITATION\b/,
+  /\bFIRE PROTECTION\b/, /\bNATURAL RESOURCES\b/,
   /\bBOARD OF EDUCATION\b/, /\bURBAN RENEWAL\b/,
 
   // Unanchored: several assessors invert the name — "LOVELAND CITY OF",
@@ -62,8 +79,16 @@ const BUILDING_OWNER_EXCEPTIONS = [
 
   // K-12 and libraries own substantial building stock. Tagged
   // 'public_education' so reps can filter public-bid work if they choose.
-  /\bSCHOOL DIST/, /\bSCHOOL DISTRICT\b/, /\bPUBLIC SCHOOLS\b/,
-  /\bLIBRARY DISTRICT\b/, /\bLIBRARY\b/,
+  // Bare SCHOOL is included so private schools ("EVERGREEN COUNTY DAY SCHOOL",
+  // 341,510 sqft) are not caught by the COUNTY pattern.
+  /\bSCHOOL\b/, /\bPUBLIC SCHOOLS\b/, /\bLIBRARY\b/,
+
+  // Public bodies that own major commercial roofs. Kept per the principle and
+  // tagged 'public_authority' so reps can filter public-bid work by choice.
+  //   Metropolitan Football Stadium District — Empower Field, 1.7M sqft
+  //   Denver Convention Center Hotel Authority — 1.0M sqft
+  //   Housing authorities — apartment buildings, 3.1M sqft in Denver alone
+  /\bSTADIUM\b/, /\bCONVENTION CENTER\b/, /\bHOUSING AUTHORITY\b/, /\bHOUSING AUTH\b/,
 ]
 
 export function isGovernmentOwner(name: string): boolean {
@@ -82,7 +107,10 @@ export function publicEntityTag(name: string): string | null {
       /\bBOARD OF GOVERNORS\b/.test(n)) {
     return "public_education"
   }
-  if (/\bLIBRARY\b/.test(n)) return "public_education"
+  if (/\bLIBRARY\b/.test(n) || /\bSCHOOL\b/.test(n)) return "public_education"
+  if (/\bSTADIUM\b/.test(n) || /\bCONVENTION CENTER\b/.test(n) || /\bHOUSING AUTH/.test(n)) {
+    return "public_authority"
+  }
   if (/\bHOSPITAL\b/.test(n) || /\bHEALTH AUTHORITY\b/.test(n) || /\bMEDICAL CENTER\b/.test(n)) {
     return "public_health"
   }

@@ -1,6 +1,6 @@
 import { getServiceClient } from "../lib/supabase"
 import { normalizeName } from "../lib/normalize"
-import { isGovernmentOwner } from "../lib/government"
+import { isGovernmentOwner, publicEntityTag } from "../lib/government"
 
 /**
  * Create accounts from ownership records, and detect mailing-address portfolios.
@@ -206,6 +206,9 @@ async function main() {
         source_record_id: c.normalized,
         confidence: 0.85,
         is_verified: false,
+        // Public bodies kept per the revised principle are tagged so reps can
+        // filter public-bid work by choice rather than by omission.
+        tags: publicEntityTag(c.displayName) ? [publicEntityTag(c.displayName) as string] : [],
       })
       .select("id").single()
     if (error) { if (!error.message.includes("duplicate")) console.log(`  create ${c.displayName}: ${error.message}`); continue }

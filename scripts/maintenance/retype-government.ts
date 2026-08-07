@@ -55,7 +55,43 @@ async function main() {
   targets.slice(0, 20).forEach((t) =>
     console.log(`  ${String(t.props).padStart(4)} parcels  ${t.name.slice(0, 48).padEnd(48)} (${t.type})`))
 
+  // Reverse direction: accounts typed 'government' that the narrowed patterns
+  // no longer block. Kohl's, Macy's, the YMCA, U S Retail Partners and private
+  // schools were all caught by bare-word patterns since narrowed, and must come
+  // back rather than stay mistyped.
+  const restore: Array<{ id: string; name: string; props: number }> = []
+  for (let from = 0; ; from += PAGE) {
+    const { data, error } = await supabase
+      .from("accounts")
+      .select("id,name,properties_managed_count")
+      .eq("account_type", "government")
+      .eq("is_verified", false)
+      .order("id")
+      .range(from, from + PAGE - 1)
+    if (error) throw new Error(`restore scan: ${error.message}`)
+    if (!data?.length) break
+    for (const a of data) {
+      if (!isGovernmentOwner(String(a.name))) {
+        restore.push({ id: a.id as string, name: String(a.name), props: Number(a.properties_managed_count ?? 0) })
+      }
+    }
+    if (data.length < PAGE) break
+  }
+  restore.sort((a, b) => b.props - a.props)
+  console.log(`\n${restore.length} accounts no longer match and would be restored from 'government'`)
+  restore.slice(0, 15).forEach((t) =>
+    console.log(`  ${String(t.props).padStart(4)} parcels  ${t.name.slice(0, 52)}`))
+
   if (!confirm) { console.log("\nREPORT ONLY — re-run with --confirm."); return }
+
+  for (let i = 0; i < restore.length; i += 200) {
+    const batch = restore.slice(i, i + 200)
+    for (const t of batch) {
+      const type = t.props >= 15 ? "institutional_owner" : t.props >= 1 ? "private_owner" : "private_owner"
+      await supabase.from("accounts").update({ account_type: type }).eq("id", t.id)
+    }
+  }
+  if (restore.length) console.log(`restored ${restore.length} accounts out of 'government'`)
 
   const { data: run } = await supabase
     .from("ingestion_runs")
