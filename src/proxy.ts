@@ -55,6 +55,15 @@ export async function proxy(request: NextRequest) {
   const { response, user } = await updateSession(request)
   const { pathname } = request.nextUrl
 
+  // API routes authenticate themselves via withAuth and answer with JSON.
+  // Redirecting them to an HTML login page gives callers a 307 and a page of
+  // markup where they expected a 401 and an error body — fetch() follows the
+  // redirect and reports a confusing 200. Let them through; every data route
+  // checks auth before it touches the service-role client.
+  if (pathname.startsWith("/api/")) {
+    return response
+  }
+
   if (user && pathname === "/login") {
     return redirectTo(request, APP_HOME, response)
   }

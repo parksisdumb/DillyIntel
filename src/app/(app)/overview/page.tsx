@@ -1,14 +1,34 @@
 import type { Metadata } from "next"
-import { PagePlaceholder } from "@/components/page-placeholder"
+import { redirect } from "next/navigation"
+import { createClient } from "@/lib/supabase/server"
+import { createAdminClient } from "@/lib/supabase/admin"
+import { getOverview } from "@/lib/api/overview-data"
+import { OverviewView } from "@/components/overview/overview-view"
 
-export const metadata: Metadata = { title: "Overview" }
+export const metadata: Metadata = {
+  title: "Overview — DillyIntel",
+  description: "Market intelligence for commercial contractors",
+}
 
-export default function OverviewPage() {
-  return (
-    <PagePlaceholder
-      title="Overview"
-      phase={4}
-      description="Market health at a glance — active signals, account coverage, and what changed since you last looked."
-    />
-  )
+/**
+ * Server-rendered so the data arrives with the HTML: no client fetch waterfall
+ * and no loading flash on first paint.
+ *
+ * The proxy already gates this route, but the auth check is repeated here
+ * because the next line reaches for the service-role client, which bypasses RLS
+ * entirely. That ordering should never depend on middleware alone.
+ */
+export default async function OverviewPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ market?: string }>
+}) {
+  const supabase = await createClient()
+  const { data: auth } = await supabase.auth.getUser()
+  if (!auth.user) redirect("/login?next=%2Foverview")
+
+  const { market } = await searchParams
+  const data = await getOverview(createAdminClient(), market ?? null)
+
+  return <OverviewView data={data} market={market ?? "all"} />
 }
